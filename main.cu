@@ -1,4 +1,5 @@
 #include <iostream>
+#include <fstream>
 #include <time.h>
 #include <float.h>
 #include <curand_kernel.h>
@@ -10,6 +11,7 @@
 #include "material.h"
 
 // limited version of checkCudaErrors from helper_cuda.h in CUDA examples
+//CUDAサンプルのhelper_cuda.hにあるcheckCudaErrorsの簡易版
 #define checkCudaErrors(val) check_cuda( (val), #val, __FILE__, __LINE__ )
 
 void check_cuda(cudaError_t result, char const *const func, const char *const file, int const line) {
@@ -17,6 +19,7 @@ void check_cuda(cudaError_t result, char const *const func, const char *const fi
         std::cerr << "CUDA error = " << static_cast<unsigned int>(result) << " at " <<
             file << ":" << line << " '" << func << "' \n";
         // Make sure we call CUDA Device Reset before exiting
+        //念のためプログラムを終了する前にcuda上のデバイスをリセットする
         cudaDeviceReset();
         exit(99);
     }
@@ -26,6 +29,10 @@ void check_cuda(cudaError_t result, char const *const func, const char *const fi
 // it was blowing up the stack, so we have to turn this into a
 // limited-depth loop instead.  Later code in the book limits to a max
 // depth of 50, so we adapt this a few chapters early on the GPU.
+//C++コードをそのままcudaに書き換えると再帰を行うため、スタックが大きくなってしまいます
+//そのため、cudaでの実装では、回数に制限のあるループに変えています
+//元の書籍でものちに再帰の回数が50に制限されているので
+//ここでは、数チャプター早くそれを採用します
 __device__ vec3 color(const ray& r, hitable **world, curandState *local_rand_state) {
     ray cur_ray = r;
     vec3 cur_attenuation = vec3(1.0,1.0,1.0);
@@ -67,6 +74,10 @@ __global__ void render_init(int max_x, int max_y, curandState *rand_state) {
     // curand_init(1984, pixel_index, 0, &rand_state[pixel_index]);
     // BUGFIX, see Issue#2: Each thread gets different seed, same sequence for
     // performance improvement of about 2x!
+    //最初：各スレッドで同じ疑似乱数の元、異なる連続する番号、オフセットは無し
+    // curand_init(1984, pixel_index, 0, &rand_state[pixel_index]);
+    //バグ修正：see Issue#2:各スレッドで異なる疑似乱数の元、同じ連続する番号
+    //パフォーマンスが約2倍になる
     curand_init(1984+pixel_index, 0, 0, &rand_state[pixel_index]);
 }
 
@@ -159,21 +170,25 @@ int main() {
     size_t fb_size = num_pixels*sizeof(vec3);
 
     // allocate FB
+    //フレームバッファを確保
     vec3 *fb;
     checkCudaErrors(cudaMallocManaged((void **)&fb, fb_size));
 
     // allocate random state
+    //疑似乱数精製に必要なデータを確保
     curandState *d_rand_state;
     checkCudaErrors(cudaMalloc((void **)&d_rand_state, num_pixels*sizeof(curandState)));
     curandState *d_rand_state2;
     checkCudaErrors(cudaMalloc((void **)&d_rand_state2, 1*sizeof(curandState)));
 
     // we need that 2nd random state to be initialized for the world creation
+    //CGのシーンを初期化するために、2番目のrandom stateが必要
     rand_init<<<1,1>>>(d_rand_state2);
     checkCudaErrors(cudaGetLastError());
     checkCudaErrors(cudaDeviceSynchronize());
 
     // make our world of hitables & the camera
+    //シーン上のレイと衝突する可能性のあるオブジェクトとカメラを用意する
     hitable **d_list;
     int num_hitables = 22*22+1+3;
     checkCudaErrors(cudaMalloc((void **)&d_list, num_hitables*sizeof(hitable *)));
@@ -188,6 +203,7 @@ int main() {
     clock_t start, stop;
     start = clock();
     // Render our buffer
+    //レンダリングする
     dim3 blocks(nx/tx+1,ny/ty+1);
     dim3 threads(tx,ty);
     render_init<<<blocks, threads>>>(nx, ny, d_rand_state);
@@ -201,18 +217,23 @@ int main() {
     std::cerr << "took " << timer_seconds << " seconds.\n";
 
     // Output FB as Image
-    std::cout << "P3\n" << nx << " " << ny << "\n255\n";
+    //フレームバッファを画像として出力する
+    std::ofstream ost("output.ppm");
+
+    //テキストのストリームによって、直接をppmファイルを作成するように変更
+    ost << "P3\n" << nx << " " << ny << "\n255\n";
     for (int j = ny-1; j >= 0; j--) {
         for (int i = 0; i < nx; i++) {
             size_t pixel_index = j*nx + i;
             int ir = int(255.99*fb[pixel_index].r());
             int ig = int(255.99*fb[pixel_index].g());
             int ib = int(255.99*fb[pixel_index].b());
-            std::cout << ir << " " << ig << " " << ib << "\n";
+            ost << ir << " " << ig << " " << ib << "\n";
         }
     }
 
     // clean up
+    //メモリの解放
     checkCudaErrors(cudaDeviceSynchronize());
     free_world<<<1,1>>>(d_list,d_world,d_camera);
     checkCudaErrors(cudaGetLastError());

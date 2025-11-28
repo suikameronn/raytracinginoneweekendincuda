@@ -1,0 +1,3 @@
+C:/Users/sukai/source/repos/raytracinginoneweekendincuda/build/CMakeFiles/OneWeekendRaytracing.dir
+C:/Users/sukai/source/repos/raytracinginoneweekendincuda/build/CMakeFiles/edit_cache.dir
+C:/Users/sukai/source/repos/raytracinginoneweekendincuda/build/CMakeFiles/rebuild_cache.dir
